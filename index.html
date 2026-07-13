@@ -32,10 +32,10 @@
         </div>
       </div>
       <h1>Seu sistema pessoal de progresso</h1>
-      <p>Organize hábitos, gaferos, saúde, vida social e repertório criativo em um único espaço.</p>
+      <p>Organize hábitos, gafero, saúde, vida social e repertório criativo em um único espaço.</p>
       <nav class="main-nav">
         <button id="nav-dashboard" class="nav-btn" type="button">Dashboard</button>
-        <button id="nav-goals" class="nav-btn" type="button">Gaferos</button>
+        <button id="nav-goals" class="nav-btn" type="button">Gafero</button>
         <button id="nav-health" class="nav-btn" type="button">Saúde</button>
         <button id="nav-social" class="nav-btn" type="button">Social</button>
         <button id="nav-brain" class="nav-btn" type="button">Cérebro</button>
@@ -66,7 +66,15 @@
             <section class="timeblock-panel" aria-label="Cronograma diário">
               <div class="section-heading timeblock-heading">
                 <h3>Cronograma</h3>
-                <span class="hint">06:00 - 22:00</span>
+                <span id="timeblock-range-label" class="hint">06:00 - 22:00</span>
+              </div>
+              <div class="timeblock-range-controls" aria-label="Horário do cronograma">
+                <label for="timeblock-start-input">Início
+                  <input id="timeblock-start-input" type="time" step="900" value="06:00" aria-label="Horário de início do cronograma">
+                </label>
+                <label for="timeblock-end-input">Fim
+                  <input id="timeblock-end-input" type="time" step="900" value="22:00" aria-label="Horário de fim do cronograma">
+                </label>
               </div>
               <p class="hint">Arraste os blocos para mover e use +, − ou a alça inferior para ajustar o tempo.</p>
               <div class="timeblock-shell">
@@ -186,7 +194,7 @@
       <section id="view-goals" class="view">
         <section class="panel goals-overview">
           <div class="section-heading">
-            <h2>Gaferos</h2>
+            <h2>Gafero</h2>
             <span class="hint">Cada gafero tem sua própria página com etapas, anotações e gráficos.</span>
           </div>
           <div id="goals-list" class="goals-list"></div>
@@ -196,7 +204,7 @@
       <section id="view-goal-detail" class="view">
         <section class="panel goal-detail-panel">
           <div class="detail-head">
-            <button id="goal-back-button" class="btn-ghost" type="button">Voltar para gaferos</button>
+            <button id="goal-back-button" class="btn-ghost" type="button">Voltar para Gafero</button>
             <button id="goal-remove-button" class="btn-ghost danger" type="button">Remover gafero</button>
           </div>
 

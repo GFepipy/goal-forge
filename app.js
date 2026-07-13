@@ -6,15 +6,15 @@ const CLOUD_TABLE = "goal_forge_state";
 const CLOUD_SAVE_DELAY_MS = 700;
 const HABIT_COMPLETION_WINDOW_DAYS = 30;
 const STAGE_COMPLETION_WINDOW_DAYS = 30;
-const TIMEBLOCK_START_HOUR = 6;
-const TIMEBLOCK_END_HOUR = 22;
+const DEFAULT_TIMEBLOCK_START_MINUTES = 6 * 60;
+const DEFAULT_TIMEBLOCK_END_MINUTES = 22 * 60;
 const TIMEBLOCK_STEP_MINUTES = 15;
 const TIMEBLOCK_MIN_DURATION_MINUTES = 30;
 const TIMEBLOCK_DEFAULT_DURATION_MINUTES = 45;
 const TIMEBLOCK_HOUR_HEIGHT = 34;
-const TIMEBLOCK_TOTAL_MINUTES = (TIMEBLOCK_END_HOUR - TIMEBLOCK_START_HOUR) * 60;
+const TIMEBLOCK_DAY_MINUTES = 24 * 60;
 const CALENDAR_WEEKDAYS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
-const COLOR_POOL = ["#cf642c", "#d49f2f", "#78916d", "#354355", "#a74d38", "#7587a0"];
+const COLOR_POOL = ["#1f1f1f", "#444444", "#6d6963", "#9b9489", "#c5bbae", "#e4ddd2"];
 const FIXED_HEALTH_METRICS = [
   { id: "exercise", name: "Exercício", description: "Completei o treino ou movimento planejado" },
   { id: "nutrition", name: "Meta nutricional", description: "Bati as metas registradas no app de nutrição" },
@@ -128,6 +128,9 @@ const elements = {
   dailyChecklistPieNumber: document.getElementById("daily-checklist-pie-number"),
   timeblockHours: document.getElementById("timeblock-hours"),
   timeblockLane: document.getElementById("timeblock-lane"),
+  timeblockStartInput: document.getElementById("timeblock-start-input"),
+  timeblockEndInput: document.getElementById("timeblock-end-input"),
+  timeblockRangeLabel: document.getElementById("timeblock-range-label"),
   dailyCanvas: document.getElementById("daily-chart"),
   weeklyCanvas: document.getElementById("weekly-chart"),
   completionCanvas: document.getElementById("completion-chart"),
@@ -401,6 +404,12 @@ function bindEvents() {
     elements.timeblockLane.addEventListener("click", handleTimeblockLaneClick);
     elements.timeblockLane.addEventListener("pointerdown", handleTimeblockPointerDown);
   }
+  if (elements.timeblockStartInput) {
+    elements.timeblockStartInput.addEventListener("change", handleTimeblockRangeChange);
+  }
+  if (elements.timeblockEndInput) {
+    elements.timeblockEndInput.addEventListener("change", handleTimeblockRangeChange);
+  }
 
   if (elements.calendarGrid) {
     elements.calendarGrid.addEventListener("click", handleCalendarGridClick);
@@ -444,6 +453,7 @@ function bindEvents() {
     state.dailyChecklistsByDate = {};
     state.calendarState = createDefaultCalendarState();
     state.timeBlocksByDate = {};
+    state.timeblockSettings = createDefaultTimeblockSettings();
     state.healthMetrics = [];
     state.healthLogs = {};
     state.healthOffsetWeeks = 0;
@@ -1017,7 +1027,7 @@ async function authenticateWithPassword(mode) {
   const email = elements.authEmail.value.trim();
   const password = elements.authPassword.value;
   if (!email || password.length < 6) {
-    showAuthMessage("Informe um e-mail valido e uma senha com pelo menos 6 caracteres.", true);
+    showAuthMessage("Informe um e-mail válido e uma senha com pelo menos 6 caracteres.", true);
     return;
   }
 
@@ -1588,16 +1598,31 @@ function renderTimeBlocking() {
     return;
   }
 
-  const laneHeight = timeMinutesToPixels(TIMEBLOCK_TOTAL_MINUTES);
+  const timeRange = getTimeblockRange();
+  const laneHeight = timeMinutesToPixels(timeRange.totalMinutes);
   elements.timeblockHours.style.height = `${laneHeight}px`;
   elements.timeblockLane.style.height = `${laneHeight}px`;
+  if (elements.timeblockStartInput) {
+    elements.timeblockStartInput.value = formatTimeInputValue(timeRange.startMin);
+  }
+  if (elements.timeblockEndInput) {
+    elements.timeblockEndInput.value = formatTimeInputValue(timeRange.endMin);
+  }
+  if (elements.timeblockRangeLabel) {
+    elements.timeblockRangeLabel.textContent = `${formatTimeblockClock(timeRange.startMin)} - ${formatTimeblockClock(timeRange.endMin)}`;
+  }
 
   const hourLabels = [];
   const hourLines = [];
-  for (let hour = TIMEBLOCK_START_HOUR; hour <= TIMEBLOCK_END_HOUR; hour += 1) {
-    const offsetMinutes = (hour - TIMEBLOCK_START_HOUR) * 60;
+  for (let offsetMinutes = 0; offsetMinutes <= timeRange.totalMinutes; offsetMinutes += 60) {
+    const absoluteMinutes = timeRange.startMin + offsetMinutes;
     const top = timeMinutesToPixels(offsetMinutes);
-    hourLabels.push(`<span class="time-hour-label" style="top:${top}px">${String(hour).padStart(2, "0")}:00</span>`);
+    hourLabels.push(`<span class="time-hour-label" style="top:${top}px">${formatTimeblockClock(absoluteMinutes)}</span>`);
+    hourLines.push(`<div class="time-hour-line" style="top:${top}px"></div>`);
+  }
+  if (timeRange.totalMinutes % 60 !== 0) {
+    const top = timeMinutesToPixels(timeRange.totalMinutes);
+    hourLabels.push(`<span class="time-hour-label" style="top:${top}px">${formatTimeblockClock(timeRange.endMin)}</span>`);
     hourLines.push(`<div class="time-hour-line" style="top:${top}px"></div>`);
   }
   elements.timeblockHours.innerHTML = hourLabels.join("");
@@ -1620,8 +1645,8 @@ function renderTimeBlocking() {
       const block = sanitizeTimeBlock(timeBlocks[item.id], index);
       const top = timeMinutesToPixels(block.startMin);
       const height = timeMinutesToPixels(block.durationMin);
-      const startLabel = formatTimeblockClock(block.startMin);
-      const endLabel = formatTimeblockClock(block.startMin + block.durationMin);
+      const startLabel = formatTimeblockClock(timeRange.startMin + block.startMin);
+      const endLabel = formatTimeblockClock(timeRange.startMin + block.startMin + block.durationMin);
 
       return `
         <article class="time-block" data-timeblock-id="${item.id}" style="top:${top}px; height:${height}px; --block-color:var(--accent)">
@@ -1639,6 +1664,27 @@ function renderTimeBlocking() {
     .join("");
 
   elements.timeblockLane.innerHTML = `${hourLines.join("")}${blocks}`;
+}
+
+function handleTimeblockRangeChange() {
+  const currentRange = getTimeblockRange();
+  const startMin = parseTimeInputValue(elements.timeblockStartInput?.value, currentRange.startMin);
+  const endMin = parseTimeInputValue(elements.timeblockEndInput?.value, currentRange.endMin);
+
+  if (endMin - startMin < TIMEBLOCK_MIN_DURATION_MINUTES * 2) {
+    if (elements.timeblockEndInput) {
+      elements.timeblockEndInput.setCustomValidity("Escolha um intervalo de pelo menos 1 hora.");
+      elements.timeblockEndInput.reportValidity();
+    }
+    renderTimeBlocking();
+    return;
+  }
+
+  if (elements.timeblockEndInput) {
+    elements.timeblockEndInput.setCustomValidity("");
+  }
+  state.timeblockSettings = { startMin, endMin };
+  persistAndRender();
 }
 
 function handleTimeblockLaneClick(event) {
@@ -1724,9 +1770,10 @@ function handleTimeblockPointerMove(event) {
 
   const deltaY = event.clientY - timeblockInteraction.startY;
   const deltaMinutes = snapMinutes(pixelsToTimeMinutes(deltaY));
+  const totalMinutes = getTimeblockRange().totalMinutes;
 
   if (timeblockInteraction.mode === "drag") {
-    const maxStart = TIMEBLOCK_TOTAL_MINUTES - timeblockInteraction.initialDurationMin;
+    const maxStart = totalMinutes - timeblockInteraction.initialDurationMin;
     const nextStartMin = clampAndSnapMinutes(timeblockInteraction.initialStartMin + deltaMinutes, 0, maxStart);
     if (nextStartMin !== block.startMin) {
       block.startMin = nextStartMin;
@@ -1736,7 +1783,7 @@ function handleTimeblockPointerMove(event) {
     return;
   }
 
-  const maxDuration = TIMEBLOCK_TOTAL_MINUTES - timeblockInteraction.initialStartMin;
+  const maxDuration = totalMinutes - timeblockInteraction.initialStartMin;
   const nextDurationMin = clampAndSnapMinutes(
     timeblockInteraction.initialDurationMin + deltaMinutes,
     TIMEBLOCK_MIN_DURATION_MINUTES,
@@ -1775,6 +1822,7 @@ function handleTimeblockPointerEnd(event) {
 }
 
 function updateTimeBlockElement(blockElement, block) {
+  const timeRange = getTimeblockRange();
   const top = timeMinutesToPixels(block.startMin);
   const height = timeMinutesToPixels(block.durationMin);
   blockElement.style.top = `${top}px`;
@@ -1782,7 +1830,7 @@ function updateTimeBlockElement(blockElement, block) {
 
   const range = blockElement.querySelector("[data-timeblock-range]");
   if (range) {
-    range.textContent = `${formatTimeblockClock(block.startMin)} - ${formatTimeblockClock(block.startMin + block.durationMin)}`;
+    range.textContent = `${formatTimeblockClock(timeRange.startMin + block.startMin)} - ${formatTimeblockClock(timeRange.startMin + block.startMin + block.durationMin)}`;
   }
 
   const duration = blockElement.querySelector("[data-timeblock-duration]");
@@ -1825,7 +1873,7 @@ function changeTimeBlockDuration(checklistItemId, deltaMinutes) {
     return false;
   }
 
-  const maxDuration = TIMEBLOCK_TOTAL_MINUTES - block.startMin;
+  const maxDuration = getTimeblockRange().totalMinutes - block.startMin;
   const nextDuration = clampAndSnapMinutes(
     block.durationMin + deltaMinutes,
     TIMEBLOCK_MIN_DURATION_MINUTES,
@@ -1839,6 +1887,7 @@ function changeTimeBlockDuration(checklistItemId, deltaMinutes) {
 }
 
 function sanitizeTimeBlock(rawBlock, fallbackIndex = 0) {
+  const totalMinutes = getTimeblockRange().totalMinutes;
   const fallback = createDefaultTimeBlock(fallbackIndex);
   if (!rawBlock || typeof rawBlock !== "object") {
     return fallback;
@@ -1850,27 +1899,28 @@ function sanitizeTimeBlock(rawBlock, fallbackIndex = 0) {
   const startMin = clampAndSnapMinutes(
     Number.isFinite(rawStart) ? rawStart : fallback.startMin,
     0,
-    TIMEBLOCK_TOTAL_MINUTES - TIMEBLOCK_MIN_DURATION_MINUTES
+    totalMinutes - TIMEBLOCK_MIN_DURATION_MINUTES
   );
   const durationMin = clampAndSnapMinutes(
     Number.isFinite(rawDuration) ? rawDuration : fallback.durationMin,
     TIMEBLOCK_MIN_DURATION_MINUTES,
-    TIMEBLOCK_TOTAL_MINUTES - startMin
+    totalMinutes - startMin
   );
 
   return { startMin, durationMin };
 }
 
 function createDefaultTimeBlock(index) {
+  const totalMinutes = getTimeblockRange().totalMinutes;
   const startMin = clampAndSnapMinutes(
     index * 60,
     0,
-    TIMEBLOCK_TOTAL_MINUTES - TIMEBLOCK_MIN_DURATION_MINUTES
+    totalMinutes - TIMEBLOCK_MIN_DURATION_MINUTES
   );
   const durationMin = clampAndSnapMinutes(
     TIMEBLOCK_DEFAULT_DURATION_MINUTES,
     TIMEBLOCK_MIN_DURATION_MINUTES,
-    TIMEBLOCK_TOTAL_MINUTES - startMin
+    totalMinutes - startMin
   );
   return { startMin, durationMin };
 }
@@ -1891,11 +1941,50 @@ function clampAndSnapMinutes(minutes, minMinutes, maxMinutes) {
   return clamp(snapMinutes(minutes), minMinutes, maxMinutes);
 }
 
-function formatTimeblockClock(offsetMinutes) {
-  const totalMinutes = TIMEBLOCK_START_HOUR * 60 + offsetMinutes;
+function formatTimeblockClock(totalMinutes) {
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
+function getTimeblockRange() {
+  // `loadState()` runs while the top-level `state` binding is still being
+  // initialized. Read it defensively so existing saved time blocks cannot
+  // trigger a temporal-dead-zone error during startup.
+  const settings = typeof state !== "undefined" && state.timeblockSettings
+    ? state.timeblockSettings
+    : createDefaultTimeblockSettings();
+  const startMin = clampAndSnapMinutes(
+    Number.isFinite(Number(settings.startMin)) ? Number(settings.startMin) : DEFAULT_TIMEBLOCK_START_MINUTES,
+    0,
+    TIMEBLOCK_DAY_MINUTES - TIMEBLOCK_MIN_DURATION_MINUTES * 2,
+  );
+  const endMin = clampAndSnapMinutes(
+    Number.isFinite(Number(settings.endMin)) ? Number(settings.endMin) : DEFAULT_TIMEBLOCK_END_MINUTES,
+    startMin + TIMEBLOCK_MIN_DURATION_MINUTES * 2,
+    TIMEBLOCK_DAY_MINUTES,
+  );
+  return { startMin, endMin, totalMinutes: endMin - startMin };
+}
+
+function createDefaultTimeblockSettings() {
+  return { startMin: DEFAULT_TIMEBLOCK_START_MINUTES, endMin: DEFAULT_TIMEBLOCK_END_MINUTES };
+}
+
+function parseTimeInputValue(value, fallback) {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+  const [hours, minutes] = value.split(":").map(Number);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    return fallback;
+  }
+  return clampAndSnapMinutes(hours * 60 + minutes, 0, TIMEBLOCK_DAY_MINUTES);
+}
+
+function formatTimeInputValue(totalMinutes) {
+  const normalized = clamp(Math.round(totalMinutes), 0, TIMEBLOCK_DAY_MINUTES);
+  return formatTimeblockClock(normalized === TIMEBLOCK_DAY_MINUTES ? 23 * 60 + 59 : normalized);
 }
 
 function formatDurationMinutes(totalMinutes) {
@@ -2313,9 +2402,19 @@ function renderConsumeArt() {
     return;
   }
 
-  elements.brainConsumeList.innerHTML = items
-    .map(
-      (item) => `
+  const pending = items.filter((item) => item.status !== "completed");
+  const completed = items.filter((item) => item.status === "completed");
+  const groups = filter === "all"
+    ? [
+        renderBrainArtGroup("Não concluídas", pending, (item) => renderConsumeArtCard(item)),
+        renderBrainArtGroup("Concluídas", completed, (item) => renderConsumeArtCard(item)),
+      ]
+    : [renderBrainArtGroup(filter === "completed" ? "Concluídas" : "Não concluídas", items, (item) => renderConsumeArtCard(item))];
+  elements.brainConsumeList.innerHTML = groups.join("");
+}
+
+function renderConsumeArtCard(item) {
+  return `
         <details class="creative-card ${item.status === "completed" ? "completed" : ""}">
           <summary class="creative-card-summary">
             <span class="summary-main">
@@ -2347,9 +2446,7 @@ function renderConsumeArt() {
             </label>
           </div>
         </details>
-      `,
-    )
-    .join("");
+      `;
 }
 
 function renderOwnArt() {
@@ -2359,9 +2456,30 @@ function renderOwnArt() {
     return;
   }
 
-  elements.brainOwnList.innerHTML = state.ownArt
-    .map(
-      (item) => `
+  const pending = state.ownArt.filter((item) => item.status !== "completed");
+  const completed = state.ownArt.filter((item) => item.status === "completed");
+  elements.brainOwnList.innerHTML = [
+    renderBrainArtGroup("Não concluídas", pending, (item) => renderOwnArtCard(item)),
+    renderBrainArtGroup("Concluídas", completed, (item) => renderOwnArtCard(item)),
+  ].join("");
+}
+
+function renderBrainArtGroup(title, items, cardRenderer) {
+  return `
+    <section class="creative-status-group">
+      <div class="creative-status-heading">
+        <h3>${title}</h3>
+        <span class="hint">${items.length}</span>
+      </div>
+      <div class="creative-card-list">
+        ${items.length > 0 ? items.map(cardRenderer).join("") : '<p class="empty-state">Nenhuma obra nesta seção.</p>'}
+      </div>
+    </section>
+  `;
+}
+
+function renderOwnArtCard(item) {
+  return `
         <details class="creative-card ${item.status === "completed" ? "completed" : ""}">
           <summary class="creative-card-summary">
             <span class="summary-main">
@@ -2393,9 +2511,7 @@ function renderOwnArt() {
             </label>
           </div>
         </details>
-      `,
-    )
-    .join("");
+      `;
 }
 
 function handleConsumeArtChange(event) {
@@ -2551,7 +2667,7 @@ function renderGoalDetail(goal) {
     elements.goalDetailTitle.textContent = "Gafero não encontrado";
     elements.goalDetailSubtitle.textContent = "";
     if (elements.goalChecklistList) {
-      elements.goalChecklistList.innerHTML = '<li class="empty-state">Selecione um gafero valido.</li>';
+      elements.goalChecklistList.innerHTML = '<li class="empty-state">Selecione um gafero válido.</li>';
     }
     elements.stagesList.innerHTML = "";
     return;
@@ -3732,6 +3848,7 @@ function loadState() {
         dailyChecklistsByDate: {},
         calendarState: createDefaultCalendarState(),
         timeBlocksByDate: {},
+        timeblockSettings: createDefaultTimeblockSettings(),
         weeklyOffsetWeeks: 0,
         healthMetrics: [],
         healthLogs: {},
@@ -3754,6 +3871,7 @@ function loadState() {
       dailyChecklistsByDate: {},
       calendarState: createDefaultCalendarState(),
       timeBlocksByDate: {},
+      timeblockSettings: createDefaultTimeblockSettings(),
       weeklyOffsetWeeks: 0,
       healthMetrics: [],
       healthLogs: {},
@@ -3776,6 +3894,7 @@ function normalizeState(parsed) {
     dailyChecklistsByDate: normalizeDailyChecklistMap(parsed.dailyChecklistsByDate),
     calendarState: normalizeCalendarState(parsed.calendarState),
     timeBlocksByDate: normalizeTimeBlocksByDateMap(parsed.timeBlocksByDate, parsed.timeBlocks),
+    timeblockSettings: normalizeTimeblockSettings(parsed.timeblockSettings),
     weeklyOffsetWeeks: Number(parsed.weeklyOffsetWeeks) || 0,
     healthMetrics: normalizeHealthMetrics(parsed.healthMetrics),
     healthLogs: normalizeLogMap(parsed.healthLogs),
@@ -3786,6 +3905,26 @@ function normalizeState(parsed) {
     consumeArt: normalizeConsumeArt(parsed.consumeArt),
     ownArt: normalizeOwnArt(parsed.ownArt),
   };
+}
+
+function normalizeTimeblockSettings(source) {
+  const fallback = createDefaultTimeblockSettings();
+  if (!source || typeof source !== "object") {
+    return fallback;
+  }
+  const rawStart = Number(source.startMin);
+  const rawEnd = Number(source.endMin);
+  const startMin = clampAndSnapMinutes(
+    Number.isFinite(rawStart) ? rawStart : fallback.startMin,
+    0,
+    TIMEBLOCK_DAY_MINUTES - TIMEBLOCK_MIN_DURATION_MINUTES * 2,
+  );
+  const endMin = clampAndSnapMinutes(
+    Number.isFinite(rawEnd) ? rawEnd : fallback.endMin,
+    startMin + TIMEBLOCK_MIN_DURATION_MINUTES * 2,
+    TIMEBLOCK_DAY_MINUTES,
+  );
+  return { startMin, endMin };
 }
 
 function getProgressLevel(percent, totalHabits) {
@@ -3810,7 +3949,7 @@ function normalizeItem(item, index) {
     id: typeof item.id === "string" && item.id ? item.id : createId(),
     name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : "Item sem nome",
     type: item.type === "goal" ? "goal" : "habit",
-    color: typeof item.color === "string" && item.color ? item.color : fallbackColor,
+    color: fallbackColor,
     createdAt: typeof item.createdAt === "string" ? item.createdAt : getLocalISODate(new Date()),
   };
 
