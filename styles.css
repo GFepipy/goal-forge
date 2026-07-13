@@ -2053,3 +2053,33 @@ body:not(.theme-dark) .area-stat-grid .stat-card {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+
+/* In dark mode these dashboard cards must use the same dark surface as the other panels. */
+body.theme-dark .checklist-panel,
+body.theme-dark .checklist-pie-panel,
+body.theme-dark .area-hero {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+body.theme-dark .checklist-panel h2,
+body.theme-dark .checklist-panel .hint,
+body.theme-dark .checklist-panel .today-label,
+body.theme-dark .checklist-pie-panel .checklist-pie-title,
+body.theme-dark .checklist-pie-panel .checklist-pie-center span,
+body.theme-dark .area-hero h2,
+body.theme-dark .area-hero .hint,
+body.theme-dark .area-hero .area-kicker,
+body.theme-dark .area-stat-grid .stat-label,
+body.theme-dark .area-stat-grid strong {
+  color: var(--ink);
+}
+
+body.theme-dark .checklist-panel input,
+body.theme-dark .checklist-panel .task-item,
+body.theme-dark .area-stat-grid .stat-card {
+  background: var(--panel-soft);
+  border-color: var(--line);
+  color: var(--ink);
+}
