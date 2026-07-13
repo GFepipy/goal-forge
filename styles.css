@@ -2006,3 +2006,50 @@ body.theme-dark {
     width: 100%;
   }
 }
+
+/* Keep dashboard sections light in the light theme and keep calendar markers compact. */
+body:not(.theme-dark) .checklist-panel,
+body:not(.theme-dark) .checklist-pie-panel,
+body:not(.theme-dark) .area-hero {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+body:not(.theme-dark) .checklist-panel h2,
+body:not(.theme-dark) .checklist-panel .hint,
+body:not(.theme-dark) .checklist-panel .today-label,
+body:not(.theme-dark) .checklist-pie-panel .checklist-pie-title,
+body:not(.theme-dark) .checklist-pie-panel .checklist-pie-center span,
+body:not(.theme-dark) .area-hero h2,
+body:not(.theme-dark) .area-hero .hint,
+body:not(.theme-dark) .area-hero .area-kicker,
+body:not(.theme-dark) .area-stat-grid .stat-label,
+body:not(.theme-dark) .area-stat-grid strong {
+  color: var(--ink);
+}
+
+body:not(.theme-dark) .checklist-panel input,
+body:not(.theme-dark) .checklist-panel .task-item,
+body:not(.theme-dark) .area-stat-grid .stat-card {
+  background: var(--paper-alt);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.calendar-day.today .calendar-day-number {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin: 0 auto;
+  border-radius: 50%;
+}
+
+.calendar-day.selected {
+  background: var(--paper-alt);
+  color: var(--ink);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
