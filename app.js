@@ -1,6 +1,9 @@
 const STORAGE_KEY = "goal-forge-v2";
 const LEGACY_STORAGE_KEY = "goal-forge-v1";
 const THEME_KEY = "goal-forge-theme-v1";
+const SYNC_META_KEY = "goal-forge-sync-meta-v1";
+const CLOUD_TABLE = "goal_forge_state";
+const CLOUD_SAVE_DELAY_MS = 700;
 const HABIT_COMPLETION_WINDOW_DAYS = 30;
 const STAGE_COMPLETION_WINDOW_DAYS = 30;
 const TIMEBLOCK_START_HOUR = 6;
@@ -12,6 +15,38 @@ const TIMEBLOCK_HOUR_HEIGHT = 34;
 const TIMEBLOCK_TOTAL_MINUTES = (TIMEBLOCK_END_HOUR - TIMEBLOCK_START_HOUR) * 60;
 const CALENDAR_WEEKDAYS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sab", "Dom"];
 const COLOR_POOL = ["#111111", "#262626", "#3a3a3a", "#4d4d4d", "#616161", "#757575"];
+const FIXED_HEALTH_METRICS = [
+  { id: "exercise", name: "Exercicio", description: "Completei o treino ou movimento planejado" },
+  { id: "nutrition", name: "Meta nutricional", description: "Bati as metas registradas no app de nutricao" },
+  { id: "skincare", name: "Skincare", description: "Completei minha rotina de cuidados" },
+];
+const CONSUME_KIND_LABELS = {
+  movie: "Filme",
+  book: "Livro",
+  game: "Jogo",
+  series: "Serie",
+  album: "Album",
+  comic: "HQ",
+  other: "Outro",
+};
+const OWN_ART_KIND_LABELS = {
+  writing: "Escrita",
+  visual: "Arte visual",
+  music: "Musica",
+  video: "Video",
+  game: "Jogo",
+  other: "Outro",
+};
+const ART_STATUS_LABELS = {
+  planned: "Quero consumir",
+  in_progress: "Consumindo",
+  completed: "Concluida",
+};
+const OWN_ART_STATUS_LABELS = {
+  idea: "Ideia",
+  in_progress: "Em andamento",
+  completed: "Concluida",
+};
 const LIGHT_CHART_THEME = {
   accent: "#111111",
   accentLine: "#262626",
@@ -46,12 +81,30 @@ const route = {
 };
 let timeblockInteraction = null;
 let draggedGoalId = null;
+let supabaseClient = null;
+let authenticatedUser = null;
+let realtimeChannel = null;
+let cloudSyncReady = false;
+let cloudSaveTimer = null;
+let lastCloudTimestamp = 0;
 
 
 const elements = {
   navDashboard: document.getElementById("nav-dashboard"),
   navGoals: document.getElementById("nav-goals"),
+  navHealth: document.getElementById("nav-health"),
+  navSocial: document.getElementById("nav-social"),
+  navBrain: document.getElementById("nav-brain"),
   themeToggle: document.getElementById("theme-toggle"),
+  syncStatus: document.getElementById("sync-status"),
+  authButton: document.getElementById("auth-button"),
+  authDialog: document.getElementById("auth-dialog"),
+  authForm: document.getElementById("auth-form"),
+  authEmail: document.getElementById("auth-email"),
+  authPassword: document.getElementById("auth-password"),
+  authMessage: document.getElementById("auth-message"),
+  authSignup: document.getElementById("auth-signup"),
+  authClose: document.getElementById("auth-close"),
   form: document.getElementById("item-form"),
   nameInput: document.getElementById("item-name"),
   typeInput: document.getElementById("item-type"),
@@ -104,12 +157,50 @@ const elements = {
   stageChecklistForm: document.getElementById("stage-checklist-form"),
   stageChecklistInput: document.getElementById("stage-checklist-input"),
   stageChecklistList: document.getElementById("stage-checklist-list"),
+  healthStatToday: document.getElementById("health-stat-today"),
+  healthStatWeek: document.getElementById("health-stat-week"),
+  healthStatStreak: document.getElementById("health-stat-streak"),
+  healthTodayLabel: document.getElementById("health-today-label"),
+  healthTodayList: document.getElementById("health-today-list"),
+  healthMetricForm: document.getElementById("health-metric-form"),
+  healthMetricInput: document.getElementById("health-metric-input"),
+  healthWeekLabel: document.getElementById("health-week-label"),
+  healthWeekPrev: document.getElementById("health-week-prev"),
+  healthWeekCurrent: document.getElementById("health-week-current"),
+  healthWeekNext: document.getElementById("health-week-next"),
+  healthWeekTable: document.getElementById("health-week-table"),
+  socialStatGoals: document.getElementById("social-stat-goals"),
+  socialStatActions: document.getElementById("social-stat-actions"),
+  socialStatDays: document.getElementById("social-stat-days"),
+  socialActivityForm: document.getElementById("social-activity-form"),
+  socialActivityInput: document.getElementById("social-activity-input"),
+  socialTargetInput: document.getElementById("social-target-input"),
+  socialProgressList: document.getElementById("social-progress-list"),
+  socialWeekLabel: document.getElementById("social-week-label"),
+  socialWeekPrev: document.getElementById("social-week-prev"),
+  socialWeekCurrent: document.getElementById("social-week-current"),
+  socialWeekNext: document.getElementById("social-week-next"),
+  socialWeekTable: document.getElementById("social-week-table"),
+  brainStatQueue: document.getElementById("brain-stat-queue"),
+  brainStatConsumed: document.getElementById("brain-stat-consumed"),
+  brainStatOwn: document.getElementById("brain-stat-own"),
+  brainConsumeFilter: document.getElementById("brain-consume-filter"),
+  brainConsumeForm: document.getElementById("brain-consume-form"),
+  brainConsumeTitle: document.getElementById("brain-consume-title"),
+  brainConsumeKind: document.getElementById("brain-consume-kind"),
+  brainConsumeList: document.getElementById("brain-consume-list"),
+  brainOwnForm: document.getElementById("brain-own-form"),
+  brainOwnTitle: document.getElementById("brain-own-title"),
+  brainOwnKind: document.getElementById("brain-own-kind"),
+  brainOwnList: document.getElementById("brain-own-list"),
 };
 
 init();
 
 function init() {
   state.weeklyOffsetWeeks = 0;
+  state.healthOffsetWeeks = 0;
+  state.socialOffsetWeeks = 0;
   loadThemePreference();
   bindEvents();
   pruneOrphanLogs();
@@ -121,15 +212,31 @@ function init() {
   }
 
   window.addEventListener("hashchange", handleHashChange);
+  initCloudSync();
 }
 
 function bindEvents() {
+  bindAuthEvents();
+  bindAreaEvents();
+
   elements.navDashboard.addEventListener("click", () => {
     window.location.hash = "#dashboard";
   });
 
   elements.navGoals.addEventListener("click", () => {
     window.location.hash = "#goals";
+  });
+
+  elements.navHealth.addEventListener("click", () => {
+    window.location.hash = "#health";
+  });
+
+  elements.navSocial.addEventListener("click", () => {
+    window.location.hash = "#social";
+  });
+
+  elements.navBrain.addEventListener("click", () => {
+    window.location.hash = "#brain";
   });
 
   if (elements.themeToggle) {
@@ -157,6 +264,33 @@ function bindEvents() {
       elements.typeInput.value = "habit";
       saveState();
       window.location.hash = `#goal/${encodeURIComponent(goal.id)}`;
+      return;
+    }
+
+    if (type === "health") {
+      state.healthMetrics.push(createHealthMetric(name));
+      elements.form.reset();
+      elements.typeInput.value = "habit";
+      saveState();
+      window.location.hash = "#health";
+      return;
+    }
+
+    if (type === "social") {
+      state.socialActivities.push(createSocialActivity(name, 1));
+      elements.form.reset();
+      elements.typeInput.value = "habit";
+      saveState();
+      window.location.hash = "#social";
+      return;
+    }
+
+    if (type === "brain") {
+      state.consumeArt.push(createConsumeArt(name, "other"));
+      elements.form.reset();
+      elements.typeInput.value = "habit";
+      saveState();
+      window.location.hash = "#brain";
       return;
     }
 
@@ -309,6 +443,14 @@ function bindEvents() {
     state.dailyChecklistsByDate = {};
     state.calendarState = createDefaultCalendarState();
     state.timeBlocksByDate = {};
+    state.healthMetrics = [];
+    state.healthLogs = {};
+    state.healthOffsetWeeks = 0;
+    state.socialActivities = [];
+    state.socialLogs = {};
+    state.socialOffsetWeeks = 0;
+    state.consumeArt = [];
+    state.ownArt = [];
     persistAndRender();
   });
 
@@ -335,7 +477,7 @@ function bindEvents() {
     if (!route.goalId) {
       return;
     }
-    const ok = window.confirm("Deseja remover este objetivo e todas as etapas?");
+    const ok = window.confirm("Deseja remover este gafero e todas as etapas?");
     if (!ok) {
       return;
     }
@@ -603,6 +745,527 @@ function bindEvents() {
   }
 }
 
+function bindAreaEvents() {
+  elements.healthMetricForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = elements.healthMetricInput.value.trim();
+    if (!name) {
+      return;
+    }
+    state.healthMetrics.push(createHealthMetric(name));
+    elements.healthMetricInput.value = "";
+    persistAndRender();
+  });
+
+  elements.healthTodayList.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || !target.matches("[data-health-today-id]")) {
+      return;
+    }
+    setHealthLog(getLocalISODate(new Date()), target.dataset.healthTodayId, target.checked);
+    persistAndRender();
+  });
+
+  elements.healthTodayList.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) {
+      return;
+    }
+    const button = target.closest("[data-remove-health-metric-id]");
+    if (!(button instanceof HTMLElement)) {
+      return;
+    }
+    removeHealthMetric(button.dataset.removeHealthMetricId);
+  });
+
+  elements.healthWeekTable.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) {
+      return;
+    }
+    const button = target.closest("[data-health-date][data-health-metric-id]");
+    if (!(button instanceof HTMLElement)) {
+      return;
+    }
+    const date = button.dataset.healthDate;
+    const metricId = button.dataset.healthMetricId;
+    setHealthLog(date, metricId, !isHealthChecked(date, metricId));
+    persistAndRender();
+  });
+
+  elements.healthWeekPrev.addEventListener("click", () => {
+    state.healthOffsetWeeks -= 1;
+    persistAndRender();
+  });
+  elements.healthWeekCurrent.addEventListener("click", () => {
+    state.healthOffsetWeeks = 0;
+    persistAndRender();
+  });
+  elements.healthWeekNext.addEventListener("click", () => {
+    state.healthOffsetWeeks += 1;
+    persistAndRender();
+  });
+
+  elements.socialActivityForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = elements.socialActivityInput.value.trim();
+    const target = clamp(Math.round(Number(elements.socialTargetInput.value) || 1), 1, 7);
+    if (!name) {
+      return;
+    }
+    state.socialActivities.push(createSocialActivity(name, target));
+    elements.socialActivityForm.reset();
+    elements.socialTargetInput.value = "2";
+    persistAndRender();
+  });
+
+  elements.socialProgressList.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement) || !target.matches("[data-social-target-id]")) {
+      return;
+    }
+    const activity = getSocialActivity(target.dataset.socialTargetId);
+    if (!activity) {
+      return;
+    }
+    activity.targetPerWeek = clamp(Math.round(Number(target.value) || 1), 1, 7);
+    persistAndRender();
+  });
+
+  elements.socialProgressList.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) {
+      return;
+    }
+    const button = target.closest("[data-remove-social-id]");
+    if (button instanceof HTMLElement) {
+      removeSocialActivity(button.dataset.removeSocialId);
+    }
+  });
+
+  elements.socialWeekTable.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) {
+      return;
+    }
+    const button = target.closest("[data-social-date][data-social-activity-id]");
+    if (!(button instanceof HTMLElement)) {
+      return;
+    }
+    const date = button.dataset.socialDate;
+    const activityId = button.dataset.socialActivityId;
+    setSocialLog(date, activityId, !isSocialChecked(date, activityId));
+    persistAndRender();
+  });
+
+  elements.socialWeekPrev.addEventListener("click", () => {
+    state.socialOffsetWeeks -= 1;
+    persistAndRender();
+  });
+  elements.socialWeekCurrent.addEventListener("click", () => {
+    state.socialOffsetWeeks = 0;
+    persistAndRender();
+  });
+  elements.socialWeekNext.addEventListener("click", () => {
+    state.socialOffsetWeeks += 1;
+    persistAndRender();
+  });
+
+  elements.brainConsumeForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const title = elements.brainConsumeTitle.value.trim();
+    if (!title) {
+      return;
+    }
+    state.consumeArt.unshift(createConsumeArt(title, elements.brainConsumeKind.value));
+    elements.brainConsumeForm.reset();
+    persistAndRender();
+  });
+
+  elements.brainConsumeFilter.addEventListener("change", renderBrain);
+  elements.brainConsumeList.addEventListener("change", handleConsumeArtChange);
+  elements.brainConsumeList.addEventListener("input", handleConsumeArtInput);
+  elements.brainConsumeList.addEventListener("click", handleConsumeArtClick);
+
+  elements.brainOwnForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const title = elements.brainOwnTitle.value.trim();
+    if (!title) {
+      return;
+    }
+    state.ownArt.unshift(createOwnArt(title, elements.brainOwnKind.value));
+    elements.brainOwnForm.reset();
+    persistAndRender();
+  });
+
+  elements.brainOwnList.addEventListener("change", handleOwnArtChange);
+  elements.brainOwnList.addEventListener("input", handleOwnArtInput);
+  elements.brainOwnList.addEventListener("click", handleOwnArtClick);
+}
+
+function bindAuthEvents() {
+  if (!elements.authButton || !elements.authDialog) {
+    return;
+  }
+
+  elements.authButton.addEventListener("click", async () => {
+    if (authenticatedUser && supabaseClient) {
+      setSyncStatus("syncing", "Desconectando...");
+      const { error } = await supabaseClient.auth.signOut({ scope: "local" });
+      if (error) {
+        setSyncStatus("error", "Falha ao desconectar");
+      }
+      return;
+    }
+
+    clearAuthMessage();
+    elements.authDialog.showModal();
+    elements.authEmail.focus();
+  });
+
+  elements.authClose.addEventListener("click", () => {
+    elements.authDialog.close();
+  });
+
+  elements.authDialog.addEventListener("click", (event) => {
+    if (event.target === elements.authDialog) {
+      elements.authDialog.close();
+    }
+  });
+
+  elements.authForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await authenticateWithPassword("signin");
+  });
+
+  elements.authSignup.addEventListener("click", async () => {
+    await authenticateWithPassword("signup");
+  });
+
+  window.addEventListener("online", () => {
+    if (cloudSyncReady) {
+      scheduleCloudSave(0);
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && cloudSyncReady && getSyncMeta().dirty) {
+      pushStateToCloud();
+    }
+  });
+}
+
+async function initCloudSync() {
+  const config = window.GOAL_FORGE_CONFIG || {};
+  const hasConfig =
+    typeof config.supabaseUrl === "string" &&
+    config.supabaseUrl.startsWith("https://") &&
+    typeof config.supabaseAnonKey === "string" &&
+    config.supabaseAnonKey.length > 20;
+
+  if (!hasConfig || !window.supabase?.createClient) {
+    setSyncStatus("local", "Somente neste dispositivo");
+    return;
+  }
+
+  try {
+    supabaseClient = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    });
+
+    const { data, error } = await supabaseClient.auth.getSession();
+    if (error) {
+      throw error;
+    }
+    await handleAuthSession(data.session);
+
+    supabaseClient.auth.onAuthStateChange((_event, session) => {
+      window.setTimeout(() => handleAuthSession(session), 0);
+    });
+  } catch (error) {
+    console.error("Nao foi possivel iniciar a sincronizacao.", error);
+    setSyncStatus("error", "Sincronizacao indisponivel");
+  }
+}
+
+async function authenticateWithPassword(mode) {
+  if (!supabaseClient) {
+    showAuthMessage("A sincronizacao ainda nao foi configurada no site.", true);
+    return;
+  }
+
+  const email = elements.authEmail.value.trim();
+  const password = elements.authPassword.value;
+  if (!email || password.length < 6) {
+    showAuthMessage("Informe um e-mail valido e uma senha com pelo menos 6 caracteres.", true);
+    return;
+  }
+
+  setAuthBusy(true);
+  clearAuthMessage();
+
+  try {
+    const result =
+      mode === "signup"
+        ? await supabaseClient.auth.signUp({ email, password })
+        : await supabaseClient.auth.signInWithPassword({ email, password });
+
+    if (result.error) {
+      throw result.error;
+    }
+
+    if (mode === "signup" && !result.data.session) {
+      showAuthMessage("Conta criada. Confirme o e-mail recebido e depois entre.");
+      return;
+    }
+
+    elements.authDialog.close();
+    elements.authForm.reset();
+  } catch (error) {
+    showAuthMessage(getFriendlyAuthError(error), true);
+  } finally {
+    setAuthBusy(false);
+  }
+}
+
+function getFriendlyAuthError(error) {
+  const message = String(error?.message || "").toLowerCase();
+  if (message.includes("invalid login credentials")) {
+    return "E-mail ou senha incorretos.";
+  }
+  if (message.includes("already registered")) {
+    return "Este e-mail ja possui uma conta. Use o botao Entrar.";
+  }
+  if (message.includes("email not confirmed")) {
+    return "Confirme o e-mail recebido antes de entrar.";
+  }
+  return "Nao foi possivel entrar agora. Tente novamente.";
+}
+
+function setAuthBusy(isBusy) {
+  const controls = elements.authForm.querySelectorAll("input, button");
+  controls.forEach((control) => {
+    control.disabled = isBusy;
+  });
+}
+
+function showAuthMessage(message, isError = false) {
+  elements.authMessage.textContent = message;
+  elements.authMessage.classList.toggle("error", isError);
+}
+
+function clearAuthMessage() {
+  showAuthMessage("");
+}
+
+async function handleAuthSession(session) {
+  const user = session?.user || null;
+
+  if (!user) {
+    if (realtimeChannel && supabaseClient) {
+      await supabaseClient.removeChannel(realtimeChannel);
+    }
+    realtimeChannel = null;
+    authenticatedUser = null;
+    cloudSyncReady = false;
+    lastCloudTimestamp = 0;
+    clearTimeout(cloudSaveTimer);
+    elements.authButton.textContent = "Conectar";
+    setSyncStatus("local", "Somente neste dispositivo");
+    return;
+  }
+
+  if (authenticatedUser?.id === user.id && cloudSyncReady) {
+    return;
+  }
+
+  authenticatedUser = user;
+  cloudSyncReady = false;
+  elements.authButton.textContent = "Sair";
+  setSyncStatus("syncing", "Sincronizando...");
+  subscribeToCloudState(user.id);
+
+  try {
+    const { data: cloudRow, error } = await supabaseClient
+      .from(CLOUD_TABLE)
+      .select("data, updated_at")
+      .eq("owner_id", user.id)
+      .maybeSingle();
+
+    if (error) {
+      throw error;
+    }
+
+    cloudSyncReady = true;
+    const syncMeta = getSyncMeta();
+    const cloudTimestamp = cloudRow ? Date.parse(cloudRow.updated_at) || 0 : 0;
+
+    if (!cloudRow) {
+      await pushStateToCloud();
+    } else if (
+      syncMeta.ownerId === user.id &&
+      syncMeta.dirty &&
+      syncMeta.localUpdatedAt > cloudTimestamp
+    ) {
+      await pushStateToCloud();
+    } else {
+      applyCloudState(cloudRow.data, cloudRow.updated_at);
+    }
+
+    setSyncStatus("synced", "Sincronizado");
+  } catch (error) {
+    console.error("Nao foi possivel carregar os dados online.", error);
+    cloudSyncReady = false;
+    setSyncStatus("error", "Erro de sincronizacao");
+  }
+}
+
+function subscribeToCloudState(ownerId) {
+  if (!supabaseClient) {
+    return;
+  }
+
+  if (realtimeChannel) {
+    supabaseClient.removeChannel(realtimeChannel);
+  }
+
+  realtimeChannel = supabaseClient
+    .channel(`goal-forge-${ownerId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: CLOUD_TABLE,
+        filter: `owner_id=eq.${ownerId}`,
+      },
+      (payload) => {
+        const row = payload.new;
+        if (row?.data && row.updated_at) {
+          applyCloudState(row.data, row.updated_at);
+        }
+      },
+    )
+    .subscribe();
+}
+
+function applyCloudState(cloudData, updatedAt) {
+  const timestamp = Date.parse(updatedAt) || 0;
+  if (timestamp <= lastCloudTimestamp) {
+    return;
+  }
+
+  const syncMeta = getSyncMeta();
+  if (
+    syncMeta.ownerId === authenticatedUser?.id &&
+    syncMeta.dirty &&
+    syncMeta.localUpdatedAt > timestamp
+  ) {
+    scheduleCloudSave(0);
+    return;
+  }
+
+  clearTimeout(cloudSaveTimer);
+  replaceState(cloudData);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  lastCloudTimestamp = timestamp;
+  setSyncMeta({
+    dirty: false,
+    localUpdatedAt: timestamp,
+    lastSyncedAt: timestamp,
+    ownerId: authenticatedUser?.id || syncMeta.ownerId,
+  });
+  renderAll();
+  setSyncStatus("synced", "Sincronizado");
+}
+
+function replaceState(nextState) {
+  const normalized = normalizeState(nextState || {});
+  Object.keys(state).forEach((key) => delete state[key]);
+  Object.assign(state, normalized);
+}
+
+function scheduleCloudSave(delay = CLOUD_SAVE_DELAY_MS) {
+  if (!cloudSyncReady || !authenticatedUser || !navigator.onLine) {
+    return;
+  }
+  clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = window.setTimeout(() => pushStateToCloud(), delay);
+  setSyncStatus("syncing", "Salvando...");
+}
+
+async function pushStateToCloud() {
+  if (!cloudSyncReady || !authenticatedUser || !supabaseClient || !navigator.onLine) {
+    return;
+  }
+
+  clearTimeout(cloudSaveTimer);
+  setSyncStatus("syncing", "Salvando...");
+  const updatedAt = new Date().toISOString();
+
+  try {
+    const { data, error } = await supabaseClient
+      .from(CLOUD_TABLE)
+      .upsert(
+        {
+          owner_id: authenticatedUser.id,
+          data: JSON.parse(JSON.stringify(state)),
+          updated_at: updatedAt,
+        },
+        { onConflict: "owner_id" },
+      )
+      .select("updated_at")
+      .single();
+
+    if (error) {
+      throw error;
+    }
+
+    const savedTimestamp = Date.parse(data.updated_at) || Date.parse(updatedAt);
+    lastCloudTimestamp = Math.max(lastCloudTimestamp, savedTimestamp);
+    setSyncMeta({
+      dirty: false,
+      localUpdatedAt: savedTimestamp,
+      lastSyncedAt: savedTimestamp,
+      ownerId: authenticatedUser.id,
+    });
+    setSyncStatus("synced", "Sincronizado");
+  } catch (error) {
+    console.error("Nao foi possivel salvar os dados online.", error);
+    setSyncStatus("error", "Pendente de sincronizacao");
+  }
+}
+
+function setSyncStatus(status, label) {
+  if (!elements.syncStatus) {
+    return;
+  }
+  elements.syncStatus.dataset.state = status;
+  elements.syncStatus.textContent = label;
+}
+
+function getSyncMeta() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SYNC_META_KEY) || "{}");
+    return {
+      dirty: Boolean(parsed.dirty),
+      localUpdatedAt: Number(parsed.localUpdatedAt) || 0,
+      lastSyncedAt: Number(parsed.lastSyncedAt) || 0,
+      ownerId: typeof parsed.ownerId === "string" ? parsed.ownerId : null,
+    };
+  } catch (_error) {
+    return { dirty: false, localUpdatedAt: 0, lastSyncedAt: 0, ownerId: null };
+  }
+}
+
+function setSyncMeta(meta) {
+  localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta));
+}
+
 function handleHashChange() {
   const parsed = parseHash();
   route.view = parsed.view;
@@ -639,6 +1302,15 @@ function parseHash() {
   }
   if (raw === "goals") {
     return { view: "goals" };
+  }
+  if (raw === "health") {
+    return { view: "health" };
+  }
+  if (raw === "social") {
+    return { view: "social" };
+  }
+  if (raw === "brain") {
+    return { view: "brain" };
   }
 
   const segments = raw.split("/");
@@ -711,6 +1383,33 @@ function renderAll() {
     return;
   }
 
+  if (route.view === "health") {
+    showView("view-health");
+    renderHealth();
+    destroyChart("daily");
+    destroyChart("weekly");
+    destroyChart("completion");
+    return;
+  }
+
+  if (route.view === "social") {
+    showView("view-social");
+    renderSocial();
+    destroyChart("daily");
+    destroyChart("weekly");
+    destroyChart("completion");
+    return;
+  }
+
+  if (route.view === "brain") {
+    showView("view-brain");
+    renderBrain();
+    destroyChart("daily");
+    destroyChart("weekly");
+    destroyChart("completion");
+    return;
+  }
+
   if (route.view === "goal") {
     const goal = getGoalById(route.goalId);
     showView("view-goal-detail");
@@ -768,8 +1467,11 @@ function renderDailyChecklistPieInHero() {
 
 function updateNavActiveState() {
   const inGoalsArea = route.view === "goals" || route.view === "goal" || route.view === "stage";
-  elements.navDashboard.classList.toggle("active", !inGoalsArea);
+  elements.navDashboard.classList.toggle("active", route.view === "dashboard");
   elements.navGoals.classList.toggle("active", inGoalsArea);
+  elements.navHealth.classList.toggle("active", route.view === "health");
+  elements.navSocial.classList.toggle("active", route.view === "social");
+  elements.navBrain.classList.toggle("active", route.view === "brain");
 }
 
 function showView(viewId) {
@@ -816,7 +1518,14 @@ function renderDashboardStats(habits) {
   elements.statToday.textContent = `${todayRate}%`;
   elements.statWeek.textContent = `${weekRate}%`;
   elements.statStreak.textContent = `${streak} ${streak === 1 ? "dia" : "dias"}`;
-  elements.statProjects.textContent = String(state.items.length);
+  const totalActiveItems =
+    state.items.length +
+    FIXED_HEALTH_METRICS.length +
+    state.healthMetrics.length +
+    state.socialActivities.length +
+    state.consumeArt.length +
+    state.ownArt.length;
+  elements.statProjects.textContent = String(totalActiveItems);
 }
 
 function renderDailyChecklist() {
@@ -1198,6 +1907,7 @@ function renderHabitCalendar() {
   const firstWeekday = (monthStart.getDay() + 6) % 7;
   const gridStart = addDays(monthStart, -firstWeekday);
   const todayIso = getLocalISODate(new Date());
+  const habits = getHabits();
 
   elements.calendarMonthLabel.textContent = new Intl.DateTimeFormat("pt-BR", {
     month: "long",
@@ -1216,8 +1926,11 @@ function renderHabitCalendar() {
     const isSelected = dayIso === selectedDate;
     const isToday = dayIso === todayIso;
     const hasItems = getDailyChecklist(dayIso).length > 0;
+    const habitProgress = getHabitDailyPercentByDate(dayIso, habits);
+    const progressLevel = getProgressLevel(habitProgress, habits.length);
     const classes = [
       "calendar-day",
+      `progress-level-${progressLevel}`,
       outside ? "outside" : "",
       isSelected ? "selected" : "",
       isToday ? "today" : "",
@@ -1227,7 +1940,10 @@ function renderHabitCalendar() {
       .join(" ");
 
     parts.push(
-      `<button class="${classes}" type="button" data-calendar-date="${dayIso}" aria-label="Selecionar ${dayIso}">${dayDate.getDate()}</button>`
+      `<button class="${classes}" type="button" data-calendar-date="${dayIso}" aria-label="Selecionar ${dayIso}, ${habitProgress}% dos habitos concluidos">
+        <span class="calendar-day-number">${dayDate.getDate()}</span>
+        <span class="calendar-day-progress">${habits.length > 0 ? `${habitProgress}%` : "--"}</span>
+      </button>`
     );
   }
 
@@ -1411,6 +2127,318 @@ function renderHabitCompletionChart(habits) {
   });
 }
 
+function renderHealth() {
+  const metrics = getHealthMetrics();
+  const today = getLocalISODate(new Date());
+  const todayDone = metrics.filter((metric) => isHealthChecked(today, metric.id)).length;
+  const todayPercent = metrics.length > 0 ? Math.round((todayDone / metrics.length) * 100) : 0;
+  const currentWeekDates = getWeekDates(0);
+  const totalWeekChecks = currentWeekDates.reduce(
+    (sum, date) => sum + metrics.filter((metric) => isHealthChecked(date, metric.id)).length,
+    0,
+  );
+  const weekPercent = metrics.length > 0 ? Math.round((totalWeekChecks / (metrics.length * 7)) * 100) : 0;
+  const streak = getHealthStreak();
+
+  elements.healthStatToday.textContent = `${todayPercent}%`;
+  elements.healthStatWeek.textContent = `${weekPercent}%`;
+  elements.healthStatStreak.textContent = `${streak} ${streak === 1 ? "dia" : "dias"}`;
+  elements.healthTodayLabel.textContent = new Intl.DateTimeFormat("pt-BR", {
+    weekday: "long",
+    day: "2-digit",
+    month: "long",
+  }).format(new Date());
+
+  elements.healthTodayList.innerHTML = metrics
+    .map((metric) => {
+      const checked = isHealthChecked(today, metric.id);
+      return `
+        <article class="daily-marker-card ${checked ? "completed" : ""}">
+          <label>
+            <input type="checkbox" data-health-today-id="${escapeAttribute(metric.id)}" ${checked ? "checked" : ""}>
+            <span class="marker-check" aria-hidden="true">${checked ? "&#10003;" : ""}</span>
+            <span>
+              <strong>${escapeHtml(metric.name)}</strong>
+              <small>${escapeHtml(metric.description || "Marcador pessoal de saude")}</small>
+            </span>
+          </label>
+          ${
+            metric.fixed
+              ? ""
+              : `<button class="remove-btn" type="button" data-remove-health-metric-id="${escapeAttribute(metric.id)}">Remover</button>`
+          }
+        </article>
+      `;
+    })
+    .join("");
+
+  renderHealthWeek(metrics);
+}
+
+function renderHealthWeek(metrics) {
+  const dates = getWeekDates(state.healthOffsetWeeks);
+  elements.healthWeekLabel.textContent = formatWeekRange(dates);
+  elements.healthWeekTable.innerHTML = buildAreaWeekTable({
+    firstColumnLabel: "Marcador",
+    rows: metrics,
+    dates,
+    isChecked: (date, metric) => isHealthChecked(date, metric.id),
+    buttonAttributes: (date, metric) =>
+      `data-health-date="${date}" data-health-metric-id="${escapeAttribute(metric.id)}"`,
+  });
+}
+
+function renderSocial() {
+  const dates = getWeekDates(0);
+  const activities = state.socialActivities;
+  const actionCount = activities.reduce((sum, activity) => sum + getSocialWeekCount(activity.id, dates), 0);
+  const completedGoals = activities.filter(
+    (activity) => getSocialWeekCount(activity.id, dates) >= activity.targetPerWeek,
+  ).length;
+  const activeDays = dates.filter((date) => activities.some((activity) => isSocialChecked(date, activity.id))).length;
+
+  elements.socialStatGoals.textContent = `${completedGoals}/${activities.length}`;
+  elements.socialStatActions.textContent = String(actionCount);
+  elements.socialStatDays.textContent = String(activeDays);
+
+  if (activities.length === 0) {
+    elements.socialProgressList.innerHTML =
+      '<p class="empty-state">Crie sua primeira atividade social. Uma meta pequena e repetivel costuma funcionar melhor.</p>';
+  } else {
+    elements.socialProgressList.innerHTML = activities
+      .map((activity) => {
+        const count = getSocialWeekCount(activity.id, dates);
+        const progress = Math.min(100, Math.round((count / activity.targetPerWeek) * 100));
+        return `
+          <article class="progress-card ${count >= activity.targetPerWeek ? "completed" : ""}">
+            <div class="progress-card-head">
+              <div>
+                <strong>${escapeHtml(activity.name)}</strong>
+                <span>${count} de ${activity.targetPerWeek} nesta semana</span>
+              </div>
+              <button class="remove-btn" type="button" data-remove-social-id="${escapeAttribute(activity.id)}">Remover</button>
+            </div>
+            <div class="progress-track"><div class="progress-fill" style="width:${progress}%;background:var(--accent)"></div></div>
+            <label class="target-control">Meta semanal
+              <input type="number" min="1" max="7" value="${activity.targetPerWeek}" data-social-target-id="${escapeAttribute(activity.id)}">
+            </label>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  renderSocialWeek();
+}
+
+function renderSocialWeek() {
+  const dates = getWeekDates(state.socialOffsetWeeks);
+  elements.socialWeekLabel.textContent = formatWeekRange(dates);
+  elements.socialWeekTable.innerHTML = buildAreaWeekTable({
+    firstColumnLabel: "Atividade",
+    rows: state.socialActivities,
+    dates,
+    isChecked: (date, activity) => isSocialChecked(date, activity.id),
+    buttonAttributes: (date, activity) =>
+      `data-social-date="${date}" data-social-activity-id="${escapeAttribute(activity.id)}"`,
+  });
+}
+
+function buildAreaWeekTable({ firstColumnLabel, rows, dates, isChecked, buttonAttributes }) {
+  const headerCells = dates
+    .map((date) => `<th><div>${formatWeekdayShort(date)}</div><div>${formatDateShort(date)}</div></th>`)
+    .join("");
+
+  if (rows.length === 0) {
+    return `
+      <thead><tr><th>${firstColumnLabel}</th>${headerCells}</tr></thead>
+      <tbody><tr><td colspan="8"><div class="empty-state">Nenhum item cadastrado.</div></td></tr></tbody>
+    `;
+  }
+
+  const body = rows
+    .map((row) => {
+      const cells = dates
+        .map((date) => {
+          const checked = isChecked(date, row);
+          return `<td><button class="toggle-day ${checked ? "checked" : ""}" type="button" ${buttonAttributes(
+            date,
+            row,
+          )} aria-label="${checked ? "Desmarcar" : "Marcar"} ${escapeAttribute(row.name)} em ${date}"></button></td>`;
+        })
+        .join("");
+      return `<tr><td><span class="row-title">${escapeHtml(row.name)}</span></td>${cells}</tr>`;
+    })
+    .join("");
+
+  return `<thead><tr><th>${firstColumnLabel}</th>${headerCells}</tr></thead><tbody>${body}</tbody>`;
+}
+
+function renderBrain() {
+  elements.brainStatQueue.textContent = String(state.consumeArt.filter((item) => item.status !== "completed").length);
+  elements.brainStatConsumed.textContent = String(state.consumeArt.filter((item) => item.status === "completed").length);
+  elements.brainStatOwn.textContent = String(state.ownArt.length);
+  renderConsumeArt();
+  renderOwnArt();
+}
+
+function renderConsumeArt() {
+  const filter = elements.brainConsumeFilter.value;
+  const items = state.consumeArt.filter((item) => filter === "all" || item.status === filter);
+
+  if (items.length === 0) {
+    elements.brainConsumeList.innerHTML =
+      '<p class="empty-state">Nenhuma obra neste filtro. Adicione algo que voce realmente queira viver e pensar.</p>';
+    return;
+  }
+
+  elements.brainConsumeList.innerHTML = items
+    .map(
+      (item) => `
+        <article class="creative-card ${item.status === "completed" ? "completed" : ""}">
+          <div class="creative-card-head">
+            <div>
+              <span class="kind-badge">${escapeHtml(CONSUME_KIND_LABELS[item.kind] || CONSUME_KIND_LABELS.other)}</span>
+              <h3>${escapeHtml(item.title)}</h3>
+            </div>
+            <button class="remove-btn" type="button" data-remove-consume-art-id="${escapeAttribute(item.id)}">Remover</button>
+          </div>
+          <label>Status
+            <select data-consume-status-id="${escapeAttribute(item.id)}">
+              ${Object.entries(ART_STATUS_LABELS)
+                .map(([value, label]) => `<option value="${value}" ${item.status === value ? "selected" : ""}>${label}</option>`)
+                .join("")}
+            </select>
+          </label>
+          <label>O que essa arte me fez pensar
+            <textarea class="reflection-input" data-consume-notes-id="${escapeAttribute(item.id)}" placeholder="Ideias, sensacoes, cenas, conexoes e aprendizados...">${escapeHtml(item.notes)}</textarea>
+          </label>
+        </article>
+      `,
+    )
+    .join("");
+}
+
+function renderOwnArt() {
+  if (state.ownArt.length === 0) {
+    elements.brainOwnList.innerHTML =
+      '<p class="empty-state">Registre uma ideia ou obra sua, mesmo que ainda esteja no comeco.</p>';
+    return;
+  }
+
+  elements.brainOwnList.innerHTML = state.ownArt
+    .map(
+      (item) => `
+        <article class="creative-card ${item.status === "completed" ? "completed" : ""}">
+          <div class="creative-card-head">
+            <div>
+              <span class="kind-badge">${escapeHtml(OWN_ART_KIND_LABELS[item.kind] || OWN_ART_KIND_LABELS.other)}</span>
+              <h3>${escapeHtml(item.title)}</h3>
+            </div>
+            <button class="remove-btn" type="button" data-remove-own-art-id="${escapeAttribute(item.id)}">Remover</button>
+          </div>
+          <label>Estado da criacao
+            <select data-own-art-status-id="${escapeAttribute(item.id)}">
+              ${Object.entries(OWN_ART_STATUS_LABELS)
+                .map(([value, label]) => `<option value="${value}" ${item.status === value ? "selected" : ""}>${label}</option>`)
+                .join("")}
+            </select>
+          </label>
+          <label>Diario da obra
+            <textarea class="reflection-input own-art-notes" data-own-art-notes-id="${escapeAttribute(item.id)}" placeholder="Descreva a ideia, o processo, escolhas, dificuldades e proximos passos...">${escapeHtml(item.notes)}</textarea>
+          </label>
+        </article>
+      `,
+    )
+    .join("");
+}
+
+function handleConsumeArtChange(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLSelectElement) || !target.matches("[data-consume-status-id]")) {
+    return;
+  }
+  const item = state.consumeArt.find((entry) => entry.id === target.dataset.consumeStatusId);
+  if (!item) {
+    return;
+  }
+  item.status = Object.hasOwn(ART_STATUS_LABELS, target.value) ? target.value : "planned";
+  item.updatedAt = new Date().toISOString();
+  persistAndRender();
+}
+
+function handleConsumeArtInput(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLTextAreaElement) || !target.matches("[data-consume-notes-id]")) {
+    return;
+  }
+  const item = state.consumeArt.find((entry) => entry.id === target.dataset.consumeNotesId);
+  if (item) {
+    item.notes = target.value;
+    item.updatedAt = new Date().toISOString();
+    saveState();
+  }
+}
+
+function handleConsumeArtClick(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) {
+    return;
+  }
+  const button = target.closest("[data-remove-consume-art-id]");
+  if (!(button instanceof HTMLElement)) {
+    return;
+  }
+  if (!window.confirm("Remover esta obra e suas anotacoes?")) {
+    return;
+  }
+  state.consumeArt = state.consumeArt.filter((item) => item.id !== button.dataset.removeConsumeArtId);
+  persistAndRender();
+}
+
+function handleOwnArtChange(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLSelectElement) || !target.matches("[data-own-art-status-id]")) {
+    return;
+  }
+  const item = state.ownArt.find((entry) => entry.id === target.dataset.ownArtStatusId);
+  if (!item) {
+    return;
+  }
+  item.status = Object.hasOwn(OWN_ART_STATUS_LABELS, target.value) ? target.value : "idea";
+  item.updatedAt = new Date().toISOString();
+  persistAndRender();
+}
+
+function handleOwnArtInput(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLTextAreaElement) || !target.matches("[data-own-art-notes-id]")) {
+    return;
+  }
+  const item = state.ownArt.find((entry) => entry.id === target.dataset.ownArtNotesId);
+  if (item) {
+    item.notes = target.value;
+    item.updatedAt = new Date().toISOString();
+    saveState();
+  }
+}
+
+function handleOwnArtClick(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) {
+    return;
+  }
+  const button = target.closest("[data-remove-own-art-id]");
+  if (!(button instanceof HTMLElement)) {
+    return;
+  }
+  if (!window.confirm("Remover este registro da sua arte?")) {
+    return;
+  }
+  state.ownArt = state.ownArt.filter((item) => item.id !== button.dataset.removeOwnArtId);
+  persistAndRender();
+}
+
 function renderGoalsOverview() {
   const goals = getGoals();
   elements.goalsList.innerHTML = "";
@@ -1418,7 +2446,7 @@ function renderGoalsOverview() {
   if (goals.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty-state";
-    empty.textContent = "Nenhum objetivo ainda. Crie um objetivo no Dashboard e abra aqui para gerenciar etapas.";
+    empty.textContent = "Nenhum gafero ainda. Crie um gafero no Dashboard e abra aqui para gerenciar etapas.";
     elements.goalsList.appendChild(empty);
     return;
   }
@@ -1447,7 +2475,7 @@ function renderGoalsOverview() {
         <div class="progress-fill" style="width:${completion}%; background:${goal.color}"></div>
       </div>
       <div class="meta">Progresso total: ${completion}%</div>
-      <button class="btn-ghost" type="button" data-open-goal-id="${goal.id}">Abrir objetivo</button>
+      <button class="btn-ghost" type="button" data-open-goal-id="${goal.id}">Abrir gafero</button>
     `;
     elements.goalsList.appendChild(card);
   }
@@ -1455,10 +2483,10 @@ function renderGoalsOverview() {
 
 function renderGoalDetail(goal) {
   if (!goal) {
-    elements.goalDetailTitle.textContent = "Objetivo nao encontrado";
+    elements.goalDetailTitle.textContent = "Gafero nao encontrado";
     elements.goalDetailSubtitle.textContent = "";
     if (elements.goalChecklistList) {
-      elements.goalChecklistList.innerHTML = '<li class="empty-state">Selecione um objetivo valido.</li>';
+      elements.goalChecklistList.innerHTML = '<li class="empty-state">Selecione um gafero valido.</li>';
     }
     elements.stagesList.innerHTML = "";
     return;
@@ -1483,7 +2511,7 @@ function renderGoalChecklist(goal) {
   if (goal.goalTasks.length === 0) {
     const empty = document.createElement("li");
     empty.className = "empty-state";
-    empty.textContent = "Sem itens no checklist do objetivo.";
+    empty.textContent = "Sem itens no checklist do gafero.";
     elements.goalChecklistList.appendChild(empty);
     return;
   }
@@ -1511,7 +2539,7 @@ function renderGoalStages(goal) {
   if (goal.stages.length === 0) {
     const empty = document.createElement("li");
     empty.className = "empty-state";
-    empty.textContent = "Sem etapas ainda. Crie uma etapa para iniciar o planejamento deste objetivo.";
+    empty.textContent = "Sem etapas ainda. Crie uma etapa para iniciar o planejamento deste gafero.";
     elements.stagesList.appendChild(empty);
     return;
   }
@@ -1626,7 +2654,7 @@ function renderGoalCharts(goal) {
 
 function renderStageDetail(goal, stage) {
   elements.stageTitle.textContent = stage.name;
-  elements.stageParentTitle.textContent = `Objetivo: ${goal.name}`;
+  elements.stageParentTitle.textContent = `Gafero: ${goal.name}`;
 
   const today = getLocalISODate(new Date());
   elements.stageTodayCheck.checked = isStageChecked(today, goal.id, stage.id);
@@ -2077,6 +3105,161 @@ function createStage(name) {
   };
 }
 
+function createHealthMetric(name) {
+  return {
+    id: createId(),
+    name,
+    description: "Marcador pessoal de saude",
+    createdAt: getLocalISODate(new Date()),
+  };
+}
+
+function createSocialActivity(name, targetPerWeek = 2) {
+  return {
+    id: createId(),
+    name,
+    targetPerWeek: clamp(Math.round(Number(targetPerWeek) || 1), 1, 7),
+    createdAt: getLocalISODate(new Date()),
+  };
+}
+
+function createConsumeArt(title, kind = "other") {
+  const now = new Date().toISOString();
+  return {
+    id: createId(),
+    title,
+    kind: Object.hasOwn(CONSUME_KIND_LABELS, kind) ? kind : "other",
+    status: "planned",
+    notes: "",
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function createOwnArt(title, kind = "other") {
+  const now = new Date().toISOString();
+  return {
+    id: createId(),
+    title,
+    kind: Object.hasOwn(OWN_ART_KIND_LABELS, kind) ? kind : "other",
+    status: "idea",
+    notes: "",
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function getHealthMetrics() {
+  return [
+    ...FIXED_HEALTH_METRICS.map((metric) => ({ ...metric, fixed: true })),
+    ...state.healthMetrics.map((metric) => ({ ...metric, fixed: false })),
+  ];
+}
+
+function setHealthLog(date, metricId, value) {
+  if (!isValidISODate(date) || !metricId) {
+    return;
+  }
+  if (!state.healthLogs[date]) {
+    state.healthLogs[date] = {};
+  }
+  if (value) {
+    state.healthLogs[date][metricId] = 1;
+  } else {
+    delete state.healthLogs[date][metricId];
+    if (Object.keys(state.healthLogs[date]).length === 0) {
+      delete state.healthLogs[date];
+    }
+  }
+}
+
+function isHealthChecked(date, metricId) {
+  return Boolean(state.healthLogs[date]?.[metricId]);
+}
+
+function removeHealthMetric(metricId) {
+  if (!metricId) {
+    return;
+  }
+  state.healthMetrics = state.healthMetrics.filter((metric) => metric.id !== metricId);
+  removeKeyFromLogMap(state.healthLogs, metricId);
+  persistAndRender();
+}
+
+function getHealthStreak() {
+  const fixedIds = FIXED_HEALTH_METRICS.map((metric) => metric.id);
+  let streak = 0;
+  for (let offset = 0; offset < 3650; offset += 1) {
+    const date = getLocalISODate(addDays(new Date(), -offset));
+    if (!fixedIds.every((metricId) => isHealthChecked(date, metricId))) {
+      break;
+    }
+    streak += 1;
+  }
+  return streak;
+}
+
+function getSocialActivity(activityId) {
+  return state.socialActivities.find((activity) => activity.id === activityId) || null;
+}
+
+function setSocialLog(date, activityId, value) {
+  if (!isValidISODate(date) || !activityId) {
+    return;
+  }
+  if (!state.socialLogs[date]) {
+    state.socialLogs[date] = {};
+  }
+  if (value) {
+    state.socialLogs[date][activityId] = 1;
+  } else {
+    delete state.socialLogs[date][activityId];
+    if (Object.keys(state.socialLogs[date]).length === 0) {
+      delete state.socialLogs[date];
+    }
+  }
+}
+
+function isSocialChecked(date, activityId) {
+  return Boolean(state.socialLogs[date]?.[activityId]);
+}
+
+function getSocialWeekCount(activityId, dates) {
+  return dates.filter((date) => isSocialChecked(date, activityId)).length;
+}
+
+function removeSocialActivity(activityId) {
+  if (!activityId) {
+    return;
+  }
+  state.socialActivities = state.socialActivities.filter((activity) => activity.id !== activityId);
+  removeKeyFromLogMap(state.socialLogs, activityId);
+  persistAndRender();
+}
+
+function removeKeyFromLogMap(logMap, key) {
+  for (const [date, entry] of Object.entries(logMap)) {
+    delete entry[key];
+    if (Object.keys(entry).length === 0) {
+      delete logMap[date];
+    }
+  }
+}
+
+function getWeekDates(offsetWeeks = 0) {
+  const monday = addDays(startOfWeek(new Date()), Number(offsetWeeks) * 7);
+  return Array.from({ length: 7 }, (_value, index) => getLocalISODate(addDays(monday, index)));
+}
+
+function formatWeekRange(dates) {
+  if (!dates.length) {
+    return "";
+  }
+  const start = formatDateShort(dates[0]);
+  const end = formatDateShort(dates[dates.length - 1]);
+  return `${start} - ${end}`;
+}
+
 function getHabits() {
   return state.items.filter((item) => item.type === "habit");
 }
@@ -2324,6 +3507,30 @@ function pruneOrphanLogs() {
     }
   }
 
+  const healthMetricIds = new Set(getHealthMetrics().map((metric) => metric.id));
+  for (const [date, entry] of Object.entries(state.healthLogs)) {
+    for (const metricId of Object.keys(entry)) {
+      if (!healthMetricIds.has(metricId)) {
+        delete entry[metricId];
+      }
+    }
+    if (Object.keys(entry).length === 0) {
+      delete state.healthLogs[date];
+    }
+  }
+
+  const socialActivityIds = new Set(state.socialActivities.map((activity) => activity.id));
+  for (const [date, entry] of Object.entries(state.socialLogs)) {
+    for (const activityId of Object.keys(entry)) {
+      if (!socialActivityIds.has(activityId)) {
+        delete entry[activityId];
+      }
+    }
+    if (Object.keys(entry).length === 0) {
+      delete state.socialLogs[date];
+    }
+  }
+
   saveState();
 }
 
@@ -2373,6 +3580,20 @@ function fillExampleData() {
 
   state.items.push(goalOne, goalTwo);
 
+  const socialExamples = [
+    createSocialActivity("Sair com amigos", 2),
+    createSocialActivity("Conversar com uma pessoa nova", 2),
+  ];
+  state.socialActivities.push(...socialExamples);
+
+  const consumeExample = createConsumeArt("Um filme que esta na minha lista", "movie");
+  consumeExample.notes = "O que eu quero observar quando assistir: ritmo, fotografia e tema central.";
+  state.consumeArt.push(consumeExample);
+
+  const ownArtExample = createOwnArt("Minha proxima ideia", "writing");
+  ownArtExample.notes = "Ponto de partida, referencias e o menor proximo passo para tirar a ideia da cabeca.";
+  state.ownArt.push(ownArtExample);
+
   const daysBack = 35;
   const habits = getHabits();
   const goals = getGoals();
@@ -2391,6 +3612,19 @@ function fillExampleData() {
         const chance = stage.name.toLowerCase().includes("desenvolvimento") ? 0.62 : 0.55;
         if (Math.random() <= chance) {
           setStageLog(date, goal.id, stage.id, true);
+        }
+      }
+    }
+
+    if (i < 21) {
+      for (const metric of FIXED_HEALTH_METRICS) {
+        if (Math.random() <= 0.68) {
+          setHealthLog(date, metric.id, true);
+        }
+      }
+      for (const activity of socialExamples) {
+        if (Math.random() <= 0.26) {
+          setSocialLog(date, activity.id, true);
         }
       }
     }
@@ -2416,6 +3650,14 @@ function loadState() {
         calendarState: createDefaultCalendarState(),
         timeBlocksByDate: {},
         weeklyOffsetWeeks: 0,
+        healthMetrics: [],
+        healthLogs: {},
+        healthOffsetWeeks: 0,
+        socialActivities: [],
+        socialLogs: {},
+        socialOffsetWeeks: 0,
+        consumeArt: [],
+        ownArt: [],
       };
     }
 
@@ -2430,6 +3672,14 @@ function loadState() {
       calendarState: createDefaultCalendarState(),
       timeBlocksByDate: {},
       weeklyOffsetWeeks: 0,
+      healthMetrics: [],
+      healthLogs: {},
+      healthOffsetWeeks: 0,
+      socialActivities: [],
+      socialLogs: {},
+      socialOffsetWeeks: 0,
+      consumeArt: [],
+      ownArt: [],
     };
   }
 }
@@ -2444,7 +3694,31 @@ function normalizeState(parsed) {
     calendarState: normalizeCalendarState(parsed.calendarState),
     timeBlocksByDate: normalizeTimeBlocksByDateMap(parsed.timeBlocksByDate, parsed.timeBlocks),
     weeklyOffsetWeeks: Number(parsed.weeklyOffsetWeeks) || 0,
+    healthMetrics: normalizeHealthMetrics(parsed.healthMetrics),
+    healthLogs: normalizeLogMap(parsed.healthLogs),
+    healthOffsetWeeks: Number(parsed.healthOffsetWeeks) || 0,
+    socialActivities: normalizeSocialActivities(parsed.socialActivities),
+    socialLogs: normalizeLogMap(parsed.socialLogs),
+    socialOffsetWeeks: Number(parsed.socialOffsetWeeks) || 0,
+    consumeArt: normalizeConsumeArt(parsed.consumeArt),
+    ownArt: normalizeOwnArt(parsed.ownArt),
   };
+}
+
+function getProgressLevel(percent, totalHabits) {
+  if (totalHabits === 0 || percent <= 0) {
+    return 0;
+  }
+  if (percent <= 25) {
+    return 1;
+  }
+  if (percent <= 50) {
+    return 2;
+  }
+  if (percent < 100) {
+    return 3;
+  }
+  return 4;
 }
 
 function normalizeItem(item, index) {
@@ -2498,6 +3772,83 @@ function normalizeStage(stage, index) {
       .filter((item) => item.text.length > 0),
     createdAt: typeof stage.createdAt === "string" ? stage.createdAt : getLocalISODate(new Date()),
   };
+}
+
+function normalizeHealthMetrics(source) {
+  if (!Array.isArray(source)) {
+    return [];
+  }
+  const fixedIds = new Set(FIXED_HEALTH_METRICS.map((metric) => metric.id));
+  return source
+    .map((metric) => ({
+      id:
+        typeof metric?.id === "string" && metric.id && !fixedIds.has(metric.id)
+          ? metric.id
+          : createId(),
+      name: typeof metric?.name === "string" ? metric.name.trim() : "",
+      description:
+        typeof metric?.description === "string" && metric.description.trim()
+          ? metric.description.trim()
+          : "Marcador pessoal de saude",
+      createdAt:
+        typeof metric?.createdAt === "string" ? metric.createdAt : getLocalISODate(new Date()),
+    }))
+    .filter((metric) => metric.name.length > 0);
+}
+
+function normalizeSocialActivities(source) {
+  if (!Array.isArray(source)) {
+    return [];
+  }
+  return source
+    .map((activity) => ({
+      id: typeof activity?.id === "string" && activity.id ? activity.id : createId(),
+      name: typeof activity?.name === "string" ? activity.name.trim() : "",
+      targetPerWeek: clamp(Math.round(Number(activity?.targetPerWeek) || 1), 1, 7),
+      createdAt:
+        typeof activity?.createdAt === "string" ? activity.createdAt : getLocalISODate(new Date()),
+    }))
+    .filter((activity) => activity.name.length > 0);
+}
+
+function normalizeConsumeArt(source) {
+  if (!Array.isArray(source)) {
+    return [];
+  }
+  return source
+    .map((item) => {
+      const now = new Date().toISOString();
+      return {
+        id: typeof item?.id === "string" && item.id ? item.id : createId(),
+        title: typeof item?.title === "string" ? item.title.trim() : "",
+        kind: Object.hasOwn(CONSUME_KIND_LABELS, item?.kind) ? item.kind : "other",
+        status: Object.hasOwn(ART_STATUS_LABELS, item?.status) ? item.status : "planned",
+        notes: typeof item?.notes === "string" ? item.notes : "",
+        createdAt: typeof item?.createdAt === "string" ? item.createdAt : now,
+        updatedAt: typeof item?.updatedAt === "string" ? item.updatedAt : now,
+      };
+    })
+    .filter((item) => item.title.length > 0);
+}
+
+function normalizeOwnArt(source) {
+  if (!Array.isArray(source)) {
+    return [];
+  }
+  return source
+    .map((item) => {
+      const now = new Date().toISOString();
+      return {
+        id: typeof item?.id === "string" && item.id ? item.id : createId(),
+        title: typeof item?.title === "string" ? item.title.trim() : "",
+        kind: Object.hasOwn(OWN_ART_KIND_LABELS, item?.kind) ? item.kind : "other",
+        status: Object.hasOwn(OWN_ART_STATUS_LABELS, item?.status) ? item.status : "idea",
+        notes: typeof item?.notes === "string" ? item.notes : "",
+        createdAt: typeof item?.createdAt === "string" ? item.createdAt : now,
+        updatedAt: typeof item?.updatedAt === "string" ? item.updatedAt : now,
+      };
+    })
+    .filter((item) => item.title.length > 0);
 }
 
 function normalizeLogMap(logMap) {
@@ -2604,6 +3955,15 @@ function normalizeTimeBlocksByDateMap(newSource, legacySource) {
 
 function saveState() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  const now = Date.now();
+  const previousMeta = getSyncMeta();
+  setSyncMeta({
+    dirty: true,
+    localUpdatedAt: now,
+    lastSyncedAt: previousMeta.lastSyncedAt,
+    ownerId: previousMeta.ownerId,
+  });
+  scheduleCloudSave();
 }
 
 function getPastDates(totalDays, endDateIso = getLocalISODate(new Date())) {
