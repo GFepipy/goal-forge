@@ -1843,3 +1843,166 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   .calendar-day-progress { font-size: 0.48rem; }
   .completion-check span { display: none; }
 }
+
+/* Minimal palette: warm beige, black, white and neutral gray only. */
+:root {
+  --paper: #e8dfd2;
+  --paper-alt: #f4eee4;
+  --panel: #fffdf9;
+  --panel-soft: #d8d0c4;
+  --ink: #181818;
+  --ink-muted: #66625c;
+  --line: rgba(24, 24, 24, 0.14);
+  --line-strong: rgba(24, 24, 24, 0.28);
+  --accent: #242424;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(24, 24, 24, 0.09);
+  --navy: #242424;
+  --sage: #c7c0b6;
+  --mustard: #8d8881;
+  --danger: #55514b;
+  --shadow: 0 12px 28px rgba(24, 24, 24, 0.08);
+  --progress-1: #e2dbd1;
+  --progress-2: #c7c0b6;
+  --progress-3: #8d8881;
+  --progress-4: #2d2d2d;
+}
+
+body.theme-dark {
+  --paper: #181818;
+  --paper-alt: #242424;
+  --panel: #2d2d2d;
+  --panel-soft: #3a3a3a;
+  --ink: #f6f3ee;
+  --ink-muted: #c5c0b8;
+  --line: rgba(246, 243, 238, 0.16);
+  --line-strong: rgba(246, 243, 238, 0.3);
+  --accent: #f2eee7;
+  --accent-contrast: #181818;
+  --accent-soft: rgba(246, 243, 238, 0.12);
+  --navy: #2d2d2d;
+  --sage: #848484;
+  --mustard: #555555;
+  --danger: #d2cdc5;
+  --shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
+  --progress-1: #383838;
+  --progress-2: #555555;
+  --progress-3: #848484;
+  --progress-4: #e7e2da;
+}
+
+body,
+body.theme-dark {
+  background: var(--paper);
+  background-color: var(--paper);
+  background-image: none;
+}
+
+.glow,
+.glow-top,
+.glow-bottom {
+  display: none;
+}
+
+.brand-chip,
+.checklist-panel,
+.area-hero {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.brand-chip,
+.checklist-panel,
+.area-hero,
+.checklist-pie-panel {
+  box-shadow: none;
+}
+
+.brand-dot,
+.btn-primary,
+.checklist-pie-panel,
+.toggle-day.checked,
+.daily-marker-card.completed .marker-check,
+.calendar-day.today .calendar-day-number {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.nav-btn.active,
+.calendar-day.progress-level-4,
+.calendar-day.progress-level-3 {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.sync-status::before,
+.sync-status[data-state="syncing"]::before,
+.sync-status[data-state="synced"]::before,
+.sync-status[data-state="error"]::before {
+  background: var(--ink-muted);
+}
+
+.kind-badge,
+.creative-card.completed .kind-badge,
+.daily-marker-card.completed,
+.progress-card.completed {
+  background: var(--panel-soft);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.timeblock-range-controls {
+  display: flex;
+  align-items: end;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin: 10px 0 2px;
+}
+
+.timeblock-range-controls label {
+  display: grid;
+  gap: 4px;
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.timeblock-range-controls input {
+  width: 112px;
+  padding: 7px 9px;
+}
+
+.creative-status-group {
+  display: grid;
+  gap: 8px;
+}
+
+.creative-status-group + .creative-status-group {
+  margin-top: 15px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+
+.creative-status-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.creative-status-heading h3 {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+@media (max-width: 470px) {
+  .timeblock-range-controls {
+    width: 100%;
+  }
+
+  .timeblock-range-controls label,
+  .timeblock-range-controls input {
+    flex: 1 1 0;
+    width: 100%;
+  }
+}
